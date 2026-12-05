@@ -1,12 +1,14 @@
 # Competitive Fitness mobile
 
-Material 3 Android-first MVP UI. All interactions are local mocks; no authentication,
-backend, camera, inference, permissions or WebSockets are connected. No packages
-were added. Use made-up credentials in demo forms.
+Material 3 Android-first MVP with on-device MediaPipe pose tracking for Squat,
+Push-up, Jumping Jack and Plank activity. The app supports real FastAPI
+authentication and workout/room API flows. Multiplayer room snapshots refresh
+by polling; WebSocket live updates are not implemented. No third-party state
+management or networking package was added; Android uses CameraX and MediaPipe Tasks.
 
 ## Run and check
 
-From `apps/mobile`, with the existing Flutter SDK and dependencies:
+From `apps/mobile`, with Flutter, Android SDK and JDK 17 installed:
 
 ```powershell
 flutter emulators --launch Small_Phone
@@ -16,8 +18,11 @@ flutter test --no-pub
 dart format --output=none --set-exit-if-changed lib test
 ```
 
-Device IDs may differ; inspect `flutter devices`. If dependencies are absent, run
-`flutter pub get` first. Small_Phone uses 720x1280 physical pixels at density 320
+Device IDs may differ; inspect `flutter devices`. If Flutter dependencies are absent,
+run `flutter pub get` first. The first camera session downloads the 5.8 MB MediaPipe
+Pose Landmarker Lite model from Google over HTTPS, verifies its pinned SHA-256, and
+caches it in app-private storage. It is not stored in this repository. Small_Phone
+uses 720x1280 physical pixels at density 320
 (360x640 logical pixels). Widget coverage also uses 320x568 and 200% text size.
 
 ## Demo flow
@@ -27,9 +32,18 @@ Device IDs may differ; inspect `flutter devices`. If dependencies are absent, ru
   password. Submission shows loading then opens the demo. It creates no identity;
   credentials are neither sent nor saved.
 - Home -> Start workout -> Squat or Push-up -> Preparation -> Practice -> Summary.
-- Add mock rep increments a local counter. Pause disables reps and stops the timer.
-  Backgrounding pauses automatically and requires explicit resume. Finish shows a
-  temporary summary. Back confirms before discarding; cancel leaves practice paused.
+- Challenges -> Create or join a room -> Start/finish as owner -> Submit a workout -> refresh leaderboard.
+- Camera permission is requested only after tapping Enable camera. Pose inference
+  and rep counting run locally; frames are not uploaded or saved. The preview draws
+  a body-joint skeleton when the selected joints are visible. The first use requires
+  internet access to download the same MediaPipe Pose Landmarker Lite model used by
+  the reference project. Counts use its flexion/extension thresholds; each deep
+  bend counts once, and standing back up rearms the counter. Squats
+  need the hip, knee and ankle in view; push-ups need the shoulder, elbow and wrist.
+  Pause stops the camera and timer; resume requires explicitly enabling the camera
+  again. Back confirms before discarding; cancel leaves practice paused.
+- Rep counts and summaries are temporary local values, not server-validated scores.
+  The counter does not assess form quality and has no held-out-user accuracy claim.
 - Summary -> Back to home clears workout routes; Practice again starts fresh.
 - Home/Challenges navigation opens sample waiting, active and completed rooms.
   Details show fixed accepted rep totals. Practice never changes challenge scores.
@@ -59,19 +73,27 @@ its assertions and now mounts that screen explicitly.
 
 `../../packages/contracts/v1` remains authoritative; wire version is 1.0.0.
 
-1. Replace form delays with `/api/v1/auth/register` and `/auth/token`. Handle ApiError,
-   expiry and secure token lifecycle without retaining passwords. Current success
-   means opening a demo only.
-2. Create/complete server WorkoutSession objects. Replace mock taps with native
-   exercise-engine RepEvent output and ordered, idempotent submissions. The display
-   timer uses whole foreground seconds, not the monotonic capture clock required
-   for pose/rep timestamps.
-3. Replace the camera-off card with native Android capture after the MediaPipe spike.
-   Render FormFeedback codes/severity from the engine. No form assessment or accuracy,
-   calorie or form-score claims are made by this UI.
-4. Replace fixture loads with member-scoped challenge REST data; implement joining
-   and creation against the server lifecycle. There is no local score-write operation.
-5. Apply newer ScoreUpdate snapshots by revision; never add snapshot totals. Accepted
-   scores remain server-authoritative. Joining/live updates are descriptive placeholders.
-6. Add server-backed history and restoration. State currently resets on restart;
+1. `/api/v1/auth/register` and `/api/v1/auth/token` are connected. JWT lifecycle is
+   currently memory-only and expires after 900 seconds; secure persistent storage,
+   refresh and revocation remain follow-up work.
+2. Completed workouts are submitted to `/api/v1/workouts`. Server rep-event
+   sequencing and WebSocket challenge score updates are not implemented yet.
+   The display timer uses whole foreground seconds, not the monotonic capture clock
+   used for pose/rep timestamps.
+3. Generate shared RepEvent objects and connect them to server-validated workout submission.
+   Current Android inference uses the upstream MediaPipe Lite model and emits
+   normalized, upright image landmarks for both sides; the Dart counter fixes the
+   most visible side for the session. The reference app thresholds are used
+   (below 70 degrees at the bottom, above 160 degrees at the top); entering the
+   bottom counts once, and returning to the top rearms the counter. Capture time is Android's
+   monotonic elapsed-realtime clock in milliseconds. Out-of-frame landmarks are
+   omitted; as in the reference script, visibility/presence scores do not gate
+   angle-based counts. Missing pose frames do not rearm the counter. No server
+   scores are sent.
+4. Member-scoped room REST data is implemented with create/join/start/finish.
+   Room leaderboards refresh by polling; local score writes remain prohibited.
+5. WebSocket `ScoreUpdate` revision handling is not implemented. When added,
+   replace totals only with a newer server snapshot rather than adding revisions.
+6. Server workout history APIs exist. Mobile history/restoration and token restoration
+   remain follow-up work. Workout state currently resets on restart;
    leaving unfinished practice discards it after confirmation.
